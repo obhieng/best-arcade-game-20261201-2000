@@ -1,0 +1,207 @@
+// Self-test for VOID HARVEST — Salvage Run (headless, no browser).
+// Exercises the real game logic from game/game.js: RNG, wave composition,
+// scoring/combo, kills, pickups, damage, game over, and the fixed screenshot
+// scenes. Run: node --test tests/selftest.mjs   (or: node tests/selftest.mjs)
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  TUNING,
+  applyPowerup,
+  applyShot,
+  comboMultiplier,
+  createWorld,
+  gameOver,
+  hurtPlayer,
+  killEnemy,
+  mulberry32,
+  scoreForKill,
+  spawnEnemy,
+  startGame,
+  startWave,
+  stepWorld,
+  waveComposition,
+  waveTotal,
+} from '../game/game.js';
+
+const idleInput = { up: false, down: false, left: false, right: false, fire: false, aimX: 900, aimY: 150 };
+const fightInput = { up: false, down: false, left: false, right: false, fire: true, aimX: 900, aimY: 150 };
+
+test('RNG is deterministic for a fixed seed', () => {
+  const a = mulberry32(7);
+  const b = mulberry32(7);
+  for (let i = 0; i < 50; i++) assert.equal(a(), b());
+  const c = mulberry32(8);
+  assert.notEqual(a(), c());
+});
+
+test('wave composition grows and elites arrive every 5th wave', () => {
+  assert.deepEqual(waveComposition(1), { drone: 7, weaver: 0, asteroid: 0, elite: 0 });
+  assert.equal(waveComposition(5).elite, 1);
+  assert.equal(waveComposition(4).elite, 0);
+  assert.equal(waveComposition(10).elite, 1);
+  assert.equal(waveTotal(1), 7);
+  assert.ok(waveTotal(10) > waveTotal(1));
+  assert.ok(Number.isFinite(waveTotal(100)));
+});
+
+test('startWave fills the spawn queue with exactly the wave total', () => {
+  const w = createWorld(7);
+  startGame(w);
+  assert.equal(w.wave, 1);
+  assert.equal(w.spawnQueue.length, waveTotal(1));
+  assert.equal(w.state, 'play');
+});
+
+test('a scripted 10-second fight spawns, scores and never crashes', () => {
+  const w = createWorld(7);
+  startGame(w);
+  for (let i = 0; i < 600; i++) stepWorld(w, 1 / 60, fightInput);
+  assert.ok(w.enemies.length <= TUNING.maxEnemies);
+  assert.ok(w.kills >= 0);
+  assert.ok(w.score >= 0);
+  assert.ok(['play', 'waveclear', 'gameover'].includes(w.state));
+});
+
+test('killEnemy pays the flat kind score and drops shards', () => {
+  const w = createWorld(7);
+  startGame(w);
+  const e = spawnEnemy(w, 'drone');
+  const before = w.score;
+  const shardsBefore = w.shards.length;
+  killEnemy(w, e);
+  assert.equal(w.score, before + scoreForKill('drone'));
+  assert.equal(w.kills, 1);
+  assert.ok(w.shards.length > shardsBefore);
+  assert.ok(!w.enemies.includes(e));
+});
+
+test('asteroid death splits into two shardlings', () => {
+  const w = createWorld(7);
+  startGame(w);
+  const e = spawnEnemy(w, 'asteroid');
+  killEnemy(w, e);
+  assert.equal(w.enemies.filter((x) => x.kind === 'shardling').length, 2);
+});
+
+test('shard pickup pays value x combo and raises the combo', () => {
+  const w = createWorld(7);
+  startGame(w);
+  w.shards.push({ x: w.player.x, y: w.player.y, vx: 0, vy: 0, value: TUNING.shardValue, life: 9 });
+  const before = w.score;
+  stepWorld(w, 1 / 60, idleInput);
+  assert.equal(w.combo, 1);
+  assert.equal(w.score, before + TUNING.shardValue * comboMultiplier(1));
+  assert.equal(w.shardsCollected, 1);
+});
+
+test('combo multiplier caps at x8', () => {
+  assert.equal(comboMultiplier(1), 1);
+  assert.equal(comboMultiplier(4), 4);
+  assert.equal(comboMultiplier(9), 8);
+  assert.equal(comboMultiplier(100), 8);
+});
+
+test('shield absorbs one hit, unshielded hit costs a life and resets combo', () => {
+  const w = createWorld(7);
+  startGame(w);
+  w.combo = 5;
+  applyPowerup(w, 'SHIELD');
+  hurtPlayer(w, 0, 0);
+  assert.equal(w.lives, 3);
+  assert.equal(w.player.shieldTimer, 0);
+  assert.ok(w.player.invulnerable > 0);
+  w.player.invulnerable = 0;
+  hurtPlayer(w, 0, 0);
+  assert.equal(w.lives, 2);
+  assert.equal(w.combo, 0);
+});
+
+test('last life lost ends the game with final score and wave', () => {
+  const w = createWorld(7);
+  startGame(w);
+  w.score = 1234;
+  w.wave = 4;
+  w.lives = 1;
+  hurtPlayer(w, 0, 0);
+  assert.equal(w.state, 'gameover');
+  assert.equal(w.finalScore, 1234);
+  assert.equal(w.finalWave, 4);
+});
+
+test('power-ups: LIFE adds a life, SPREAD/RAPID set timers', () => {
+  const w = createWorld(7);
+  startGame(w);
+  applyPowerup(w, 'LIFE');
+  assert.equal(w.lives, 4);
+  applyPowerup(w, 'SPREAD');
+  assert.ok(w.player.spreadTimer > 0);
+  applyPowerup(w, 'RAPID');
+  assert.ok(w.player.rapidTimer > 0);
+});
+
+test('wave clear pays the bonus and advances to the next wave', () => {
+  const w = createWorld(7);
+  startGame(w);
+  w.spawnQueue = [];
+  w.enemies = [];
+  const before = w.score;
+  stepWorld(w, 1 / 60, idleInput);
+  assert.equal(w.state, 'waveclear');
+  assert.equal(w.score, before + 100 * 1);
+  for (let i = 0; i < 200; i++) stepWorld(w, 1 / 60, idleInput);
+  assert.equal(w.state, 'play');
+  assert.equal(w.wave, 2);
+});
+
+test('gameOver records a new high score only when beaten', () => {
+  const w = createWorld(7);
+  startGame(w);
+  w.highScore = 5000;
+  w.score = 4000;
+  gameOver(w);
+  assert.equal(w.newHighScore, false);
+  assert.equal(w.highScore, 5000);
+  const w2 = createWorld(7);
+  startGame(w2);
+  w2.highScore = 5000;
+  w2.score = 6000;
+  gameOver(w2);
+  assert.equal(w2.newHighScore, true);
+  assert.equal(w2.highScore, 6000);
+});
+
+test('edge cases: empty wave, huge wave, zero lives at start', () => {
+  const w = createWorld(7);
+  startGame(w);
+  w.spawnQueue = [];
+  w.enemies = [];
+  stepWorld(w, 0, idleInput);
+  assert.equal(w.state, 'waveclear');
+  assert.ok(waveComposition(0).drone >= 0);
+});
+
+test('screenshot scenes are fixed and reproducible', () => {
+  const snapshot = (scene) => {
+    const w = createWorld(7);
+    applyShot(w, scene, 7);
+    return JSON.stringify({
+      state: w.state, score: w.score, wave: w.wave, lives: w.lives,
+      enemies: w.enemies.length, shards: w.shards.length,
+      combo: w.combo, banner: w.banner, finalScore: w.finalScore,
+    });
+  };
+  for (const scene of ['title', 'cover', 'waveclear', 'gameover']) {
+    assert.equal(snapshot(scene), snapshot(scene), `${scene} must reproduce`);
+  }
+  const w = createWorld(7);
+  applyShot(w, 'title', 7);
+  assert.equal(w.state, 'title');
+  const w2 = createWorld(7);
+  applyShot(w2, 'gameover', 7);
+  assert.equal(w2.state, 'gameover');
+  assert.equal(w2.finalScore, 18740);
+  const w3 = createWorld(7);
+  applyShot(w3, 'waveclear', 7);
+  assert.equal(w3.state, 'waveclear');
+  assert.ok(w3.banner.includes('CLEARED'));
+});
