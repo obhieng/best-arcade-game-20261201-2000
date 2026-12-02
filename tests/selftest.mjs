@@ -8,10 +8,13 @@ import {
   TUNING,
   applyPowerup,
   applyShot,
+  biomeForWave,
   comboMultiplier,
   createWorld,
+  fireNova,
   gameOver,
   hurtPlayer,
+  isSurgeWave,
   killEnemy,
   mulberry32,
   scoreForKill,
@@ -35,7 +38,7 @@ test('RNG is deterministic for a fixed seed', () => {
 });
 
 test('wave composition grows, bosses every 5th wave, elites on 6/9/12', () => {
-  assert.deepEqual(waveComposition(1), { drone: 7, weaver: 0, asteroid: 0, elite: 0, boss: 0 });
+  assert.deepEqual(waveComposition(1), { drone: 7, weaver: 0, asteroid: 0, stalker: 0, tank: 0, elite: 0, boss: 0 });
   assert.equal(waveComposition(5).boss, 1);
   assert.equal(waveComposition(5).elite, 0);
   assert.equal(waveComposition(4).boss, 0);
@@ -43,6 +46,10 @@ test('wave composition grows, bosses every 5th wave, elites on 6/9/12', () => {
   assert.equal(waveComposition(6).boss, 0);
   assert.equal(waveComposition(9).elite, 1);
   assert.equal(waveComposition(10).boss, 1);
+  assert.ok(waveComposition(2).stalker >= 1);
+  assert.ok(waveComposition(4).tank >= 1);
+  assert.equal(waveComposition(1).stalker, 0);
+  assert.equal(waveComposition(1).tank, 0);
   assert.equal(waveTotal(1), 7);
   assert.ok(waveTotal(10) > waveTotal(1));
   assert.ok(Number.isFinite(waveTotal(100)));
@@ -234,6 +241,98 @@ test('boss enrages below one third hull', () => {
   b.hp = Math.floor(b.maxHp / 4);
   stepWorld(w, 1 / 60, idleInput);
   assert.equal(b.enraged, true);
+});
+
+test('stalker telegraphs then dashes toward the player', () => {
+  const w = createWorld(7);
+  startGame(w);
+  const s = spawnEnemy(w, 'stalker');
+  s.x = 900; s.y = 240;
+  w.player.x = 640; w.player.y = 240;
+  // Force the lock-on immediately.
+  s.dashTimer = 0;
+  stepWorld(w, 1 / 60, idleInput);
+  assert.equal(s.dashState, 'telegraph');
+  for (let i = 0; i < 40; i++) stepWorld(w, 1 / 60, idleInput);
+  assert.equal(s.dashState, 'dash');
+  const xBefore = s.x;
+  stepWorld(w, 1 / 60, idleInput);
+  assert.ok(s.x < xBefore, 'dash moves the stalker toward the player');
+});
+
+test('tank soaks 8 hits and drops 4 shards', () => {
+  const w = createWorld(7);
+  startGame(w);
+  const t = spawnEnemy(w, 'tank');
+  assert.equal(t.hp, 8);
+  const shardsBefore = w.shards.length;
+  killEnemy(w, t);
+  assert.ok(w.shards.length >= shardsBefore + 4);
+  assert.equal(w.score, scoreForKill('tank'));
+});
+
+test('nova clears enemy bullets, damages every enemy, spends a charge', () => {
+  const w = createWorld(7);
+  startGame(w);
+  const d = spawnEnemy(w, 'drone');
+  d.hp = 6;
+  const tank = spawnEnemy(w, 'tank');
+  w.enemyBullets.push({ x: 100, y: 100, vx: 0, vy: 0, life: 3 });
+  assert.equal(w.player.novaCharges, 1);
+  assert.equal(fireNova(w), true);
+  assert.equal(w.player.novaCharges, 0);
+  assert.equal(w.novasUsed, 1);
+  assert.equal(w.enemyBullets.length, 0);
+  assert.ok(!w.enemies.includes(d), 'drone with 6 hp dies to the nova');
+  assert.equal(tank.hp, 8 - TUNING.novaDamage);
+  assert.equal(fireNova(w), false, 'no charge left, nova refuses');
+});
+
+test('boss kill recharges one nova charge (capped at 2)', () => {
+  const w = createWorld(7);
+  startGame(w);
+  w.player.novaCharges = 1;
+  const b = spawnEnemy(w, 'boss');
+  killEnemy(w, b);
+  assert.equal(w.player.novaCharges, 2);
+  const b2 = spawnEnemy(w, 'boss');
+  killEnemy(w, b2);
+  assert.equal(w.player.novaCharges, 2, 'never above the cap');
+});
+
+test('surge waves spawn twice as fast and never overlap boss waves', () => {
+  assert.equal(isSurgeWave(3), true);
+  assert.equal(isSurgeWave(6), true);
+  assert.equal(isSurgeWave(15), false, 'wave 15 is a boss wave, not a surge');
+  assert.equal(isSurgeWave(5), false);
+  assert.equal(isSurgeWave(1), false);
+  const w = createWorld(7);
+  startGame(w);
+  startWave(w, 3);
+  assert.equal(w.surge, true);
+  assert.ok(w.banner.includes('SURGE'));
+  const w2 = createWorld(7);
+  startGame(w2);
+  startWave(w2, 5);
+  assert.equal(w2.surge, false);
+});
+
+test('magnet pulls distant shards; biome palette rotates per wave', () => {
+  const w = createWorld(7);
+  startGame(w);
+  applyPowerup(w, 'MAGNET');
+  assert.ok(w.player.magnetTimer > 0);
+  w.shards.push({ x: w.player.x + 200, y: w.player.y, vx: 0, vy: 0, value: TUNING.shardValue, life: 9 });
+  const shard = w.shards[w.shards.length - 1];
+  const distBefore = Math.hypot(shard.x - w.player.x, shard.y - w.player.y);
+  stepWorld(w, 1 / 60, idleInput);
+  const distAfter = Math.hypot(shard.x - w.player.x, shard.y - w.player.y);
+  assert.ok(distAfter < distBefore, 'magnet must pull a shard from 200px away');
+  assert.equal(biomeForWave(1).name, 'VOID VIOLET');
+  assert.equal(biomeForWave(2).name, 'EMBER NEBULA');
+  assert.equal(biomeForWave(3).name, 'FROST DEEP');
+  assert.equal(biomeForWave(4).name, 'VOID VIOLET', 'biomes cycle every 3 waves');
+  assert.equal(biomeForWave(5).name, 'EMBER NEBULA');
 });
 
 test('screenshot scenes are fixed and reproducible', () => {

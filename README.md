@@ -7,14 +7,19 @@ An original top-down arcade shooter for the make.fun competition
 
 Blast drones, weavers and asteroids, grab the salvage shards they drop, chain
 pickups into combo multipliers up to x8, and survive wave after wave. Every
-fifth wave brings an elite. Power-ups: SPREAD shot, RAPID fire, SHIELD, and a
-rare +1 LIFE from wave 3 on.
+fifth wave the VOID REAPER boss attacks; every third wave is a SURGE wave with
+twice the spawns. Each wave shifts the arena into a new biome (VOID VIOLET,
+EMBER NEBULA, FROST DEEP). New hunters join the fight: STALKERs that telegraph
+and dash, and armored TANKs. Power-ups: SPREAD shot, RAPID fire, SHIELD,
+MAGNET, and a rare +1 LIFE from wave 3 on. Spend a NOVA bomb (E or
+right-click) to clear every enemy bullet and blast everything on screen.
 
 ## Play
 
 - **Move:** WASD or arrow keys
 - **Aim:** mouse
 - **Fire:** hold click or Space
+- **NOVA bomb:** E or right-click
 - **Pause:** P or Esc
 - **Mute:** M
 

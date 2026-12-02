@@ -42,7 +42,31 @@ export const TUNING = {
   hitStopElite: 0.05,
   hitStopBoss: 0.12,
   bossScore: 2000,
+  novaDamage: 6,
+  novaMaxCharges: 2,
+  magnetDuration: 12,
+  magnetRadius: 260,
+  stalkerDashSpeed: 520,
+  stalkerTelegraph: 0.5,
+  stalkerCooldown: 1.6,
 };
+
+// One biome per wave, rotating in threes — the arena's whole palette shifts,
+// so wave 3 (EMBER) and wave 5 (FROST) read as different places in screenshots.
+export const BIOMES = [
+  { name: 'VOID VIOLET', top: '#0a0620', mid: '#0b1030', bot: '#05060f', hues: [222, 265, 300, 190, 250] },
+  { name: 'EMBER NEBULA', top: '#200608', mid: '#301009', bot: '#0f0505', hues: [8, 28, 350, 15, 280] },
+  { name: 'FROST DEEP', top: '#041420', mid: '#082030', bot: '#02070f', hues: [190, 210, 170, 230, 200] },
+];
+
+export function biomeForWave(wave) {
+  return BIOMES[Math.max(0, (wave - 1) % BIOMES.length)];
+}
+
+// SURGE waves: every 3rd wave that is NOT a boss wave — spawns twice as fast.
+export function isSurgeWave(wave) {
+  return wave >= 3 && wave % 3 === 0 && wave % 5 !== 0;
+}
 
 export const ENEMY_KINDS = {
   drone: { radius: 14, hp: 1, speed: 95, score: 50, color: '#ff5d7a' },
@@ -50,28 +74,36 @@ export const ENEMY_KINDS = {
   asteroid: { radius: 22, hp: 3, speed: 55, score: 60, color: '#9aa7bd' },
   shardling: { radius: 10, hp: 1, speed: 130, score: 25, color: '#8d99ae' },
   elite: { radius: 26, hp: 12, speed: 68, score: 300, color: '#ffd166' },
+  // STALKER: fast hunter — locks on, flashes a 0.5 s telegraph, then dashes.
+  stalker: { radius: 12, hp: 2, speed: 150, score: 110, color: '#2ee6a8' },
+  // TANK: slow armored brawler, soaks bullets, drops extra shards.
+  tank: { radius: 30, hp: 8, speed: 38, score: 150, color: '#f97316' },
   // VOID REAPER: the boss. One per wave multiple of 5, three attack phases
   // as its hull fails. hp scales with wave in spawnEnemy.
   boss: { radius: 46, hp: 50, speed: 55, score: 2000, color: '#ff2e63' },
 };
 
-export const POWERUP_KINDS = ['SPREAD', 'RAPID', 'SHIELD', 'LIFE'];
+export const POWERUP_KINDS = ['SPREAD', 'RAPID', 'SHIELD', 'LIFE', 'MAGNET'];
 export const POWERUP_COLORS = {
   SPREAD: '#22d3ee',
   RAPID: '#f472b6',
   SHIELD: '#4ade80',
   LIFE: '#ffd166',
+  MAGNET: '#a78bfa',
 };
 
 // How many of each enemy a wave fields. Later waves add weavers, asteroids,
-// elites on waves 6/9/12/... and, every 5th wave, one VOID REAPER boss.
+// stalkers (wave 2+), tanks (wave 4+), elites on waves 6/9/12/... and, every
+// 5th wave, one VOID REAPER boss. Surge waves (3rd, non-boss) spawn faster.
 export function waveComposition(wave) {
   const drones = 5 + wave * 2;
   const weavers = wave >= 2 ? 1 + Math.floor(wave / 2) : 0;
   const asteroids = wave >= 3 ? Math.floor(wave / 2) : 0;
+  const stalkers = wave >= 2 ? 1 + Math.floor(wave / 3) : 0;
+  const tanks = wave >= 4 ? Math.floor(wave / 4) : 0;
   const elites = wave >= 6 && wave % 5 !== 0 && wave % 3 === 0 ? 1 : 0;
   const boss = wave >= 5 && wave % 5 === 0 ? 1 : 0;
-  return { drone: drones, weaver: weavers, asteroid: asteroids, elite: elites, boss };
+  return { drone: drones, weaver: weavers, asteroid: asteroids, stalker: stalkers, tank: tanks, elite: elites, boss };
 }
 
 export function waveTotal(wave) {
@@ -132,6 +164,7 @@ export function createWorld(seed = 7) {
       x: VIEW_W / 2, y: VIEW_H / 2, vx: 0, vy: 0,
       angle: -Math.PI / 2, radius: TUNING.playerRadius,
       fireCooldown: 0, spreadTimer: 0, rapidTimer: 0, shieldTimer: 0,
+      magnetTimer: 0, novaCharges: 1,
       invulnerable: 0, thrust: 0,
     },
     enemies: [],
@@ -150,6 +183,9 @@ export function createWorld(seed = 7) {
     shake: 0,
     hitStop: 0,
     bossesSlain: 0,
+    novasUsed: 0,
+    novaFlash: 0,
+    surge: false,
     newHighScore: false,
     finalScore: 0,
     finalWave: 0,
@@ -159,9 +195,10 @@ export function createWorld(seed = 7) {
 
 export function startWave(world, n) {
   world.wave = n;
+  world.surge = isSurgeWave(n);
   const comp = waveComposition(n);
   const queue = [];
-  for (const kind of ['drone', 'weaver', 'asteroid', 'elite', 'boss']) {
+  for (const kind of ['drone', 'weaver', 'asteroid', 'stalker', 'tank', 'elite', 'boss']) {
     for (let i = 0; i < comp[kind]; i++) queue.push(kind);
   }
   // Shuffle the queue with the world's seeded RNG so the spawn order is fixed.
@@ -171,7 +208,8 @@ export function startWave(world, n) {
   }
   world.spawnQueue = queue;
   world.spawnTimer = 0.4;
-  world.banner = `WAVE ${n}`;
+  const biome = biomeForWave(n);
+  world.banner = world.surge ? `⚡ SURGE WAVE ${n} — ${biome.name} ⚡` : `WAVE ${n} — ${biome.name}`;
   world.bannerTimer = 2.2;
 }
 
@@ -214,6 +252,11 @@ export function spawnEnemy(world, kind) {
     hitFlash: 0,
     spin: (rng() - 0.5) * 1.6,
     angle: rng() * Math.PI * 2,
+    // Stalker dash state: 'chase' → 'telegraph' (0.5 s, flashes) → 'dash'.
+    dashState: 'chase',
+    dashTimer: 1.2 + rng() * 0.8,
+    dashX: 0,
+    dashY: 0,
   };
   world.enemies.push(enemy);
   if (kind === 'boss') {
@@ -223,6 +266,28 @@ export function spawnEnemy(world, kind) {
     if (typeof window !== 'undefined') sfxHit();
   }
   return enemy;
+}
+
+// NOVA BOMB: spends one charge — clears every enemy bullet and deals 6
+// damage to every enemy on screen (bosses included, never insta-killed).
+// Returns false when no charge is left.
+export function fireNova(world) {
+  const p = world.player;
+  if (world.state !== 'play' || p.novaCharges <= 0) return false;
+  p.novaCharges -= 1;
+  world.novasUsed += 1;
+  world.novaFlash = 0.5;
+  world.enemyBullets = [];
+  world.shake = Math.min(14, world.shake + 9);
+  explode(world, p.x, p.y, '#ffffff', 30);
+  for (const e of [...world.enemies]) {
+    e.hp -= TUNING.novaDamage;
+    e.hitFlash = 1;
+    if (e.hp <= 0) killEnemy(world, e);
+  }
+  addPopup(world, p.x, p.y - 30, 'NOVA!', '#ffffff');
+  if (typeof window !== 'undefined') sfxHit();
+  return true;
 }
 
 // ---- combat ------------------------------------------------------------------
@@ -297,6 +362,7 @@ function updatePlayer(world, dt, input) {
   if (p.spreadTimer > 0) p.spreadTimer -= dt;
   if (p.rapidTimer > 0) p.rapidTimer -= dt;
   if (p.shieldTimer > 0) p.shieldTimer -= dt;
+  if (p.magnetTimer > 0) p.magnetTimer -= dt;
   if (input.fire) playerFire(world);
 }
 
@@ -308,6 +374,45 @@ function updateEnemies(world, dt) {
     const dy = p.y - e.y;
     const dist = Math.hypot(dx, dy) || 1;
     if (e.kind === 'drone' || e.kind === 'shardling' || e.kind === 'elite') {
+      e.vx = (dx / dist) * e.speed;
+      e.vy = (dy / dist) * e.speed;
+      e.x += e.vx * dt;
+      e.y += e.vy * dt;
+      e.angle = Math.atan2(dy, dx);
+    } else if (e.kind === 'stalker') {
+      // Chase, then lock on: 0.5 s telegraph (flashing), then one fast dash
+      // at the player's position, then a 1.6 s cooldown before the next lock.
+      e.dashTimer -= dt;
+      if (e.dashState === 'chase') {
+        e.vx = (dx / dist) * e.speed;
+        e.vy = (dy / dist) * e.speed;
+        e.x += e.vx * dt;
+        e.y += e.vy * dt;
+        if (e.dashTimer <= 0 && dist < 520) {
+          e.dashState = 'telegraph';
+          e.dashTimer = TUNING.stalkerTelegraph;
+          e.dashX = dx / dist;
+          e.dashY = dy / dist;
+        }
+      } else if (e.dashState === 'telegraph') {
+        e.hitFlash = 1;
+        if (e.dashTimer <= 0) {
+          e.dashState = 'dash';
+          e.dashTimer = 0.28;
+          e.vx = e.dashX * TUNING.stalkerDashSpeed;
+          e.vy = e.dashY * TUNING.stalkerDashSpeed;
+        }
+      } else {
+        e.x += e.vx * dt;
+        e.y += e.vy * dt;
+        if (e.dashTimer <= 0) {
+          e.dashState = 'chase';
+          e.dashTimer = TUNING.stalkerCooldown;
+        }
+      }
+      e.angle = Math.atan2(dy, dx);
+    } else if (e.kind === 'tank') {
+      // Slow armored brawler: lumbers straight at the player, never dodges.
       e.vx = (dx / dist) * e.speed;
       e.vy = (dy / dist) * e.speed;
       e.x += e.vx * dt;
@@ -483,12 +588,13 @@ export function killEnemy(world, enemy) {
   world.score += scoreForKill(enemy.kind);
   addPopup(world, enemy.x, enemy.y, `+${scoreForKill(enemy.kind)}`, '#ffd166');
   explode(world, enemy.x, enemy.y, enemy.color, enemy.kind === 'boss' ? 40 : enemy.kind === 'elite' ? 34 : 18);
-  const shards = enemy.kind === 'boss' ? 12 : enemy.kind === 'elite' ? 5 : enemy.kind === 'asteroid' ? 3 : 2;
+  const shards = enemy.kind === 'boss' ? 12 : enemy.kind === 'elite' ? 5 : enemy.kind === 'tank' ? 4 : enemy.kind === 'asteroid' ? 3 : 2;
   for (let i = 0; i < shards; i++) dropShard(world, enemy.x, enemy.y);
   if (enemy.kind === 'boss') {
     // Boss down: hit-stop freeze, a guaranteed power-up, and a big moment.
     world.hitStop = TUNING.hitStopBoss;
     world.bossesSlain += 1;
+    world.player.novaCharges = Math.min(TUNING.novaMaxCharges, world.player.novaCharges + 1);
     world.shake = Math.min(14, world.shake + 8);
     addPopup(world, enemy.x, enemy.y - 56, 'BOSS DOWN!', '#ff2e63');
     const kind = pick(world.rng, POWERUP_KINDS);
@@ -579,7 +685,9 @@ function updatePickups(world, dt) {
     const dx = p.x - s.x;
     const dy = p.y - s.y;
     const dist = Math.hypot(dx, dy) || 1;
-    if (dist < 130) {
+    // MAGNET pulls shards in from far away; without it they only drift close.
+    const pullRadius = p.magnetTimer > 0 ? TUNING.magnetRadius : 130;
+    if (dist < pullRadius) {
       s.vx += (dx / dist) * 520 * dt;
       s.vy += (dy / dist) * 520 * dt;
     } else {
@@ -628,6 +736,9 @@ export function applyPowerup(world, kind) {
   } else if (kind === 'LIFE') {
     world.lives += 1;
     addPopup(world, p.x, p.y - 26, '+1 LIFE!', POWERUP_COLORS.LIFE);
+  } else if (kind === 'MAGNET') {
+    p.magnetTimer = TUNING.magnetDuration;
+    addPopup(world, p.x, p.y - 26, 'MAGNET!', POWERUP_COLORS.MAGNET);
   }
   if (typeof window !== 'undefined') sfxPowerup();
 }
@@ -664,6 +775,10 @@ export function startGame(world) {
   world.particles = [];
   world.popups = [];
   world.newHighScore = false;
+  world.bossesSlain = 0;
+  world.novasUsed = 0;
+  world.novaFlash = 0;
+  world.surge = false;
   const p = world.player;
   p.x = VIEW_W / 2;
   p.y = VIEW_H / 2;
@@ -674,6 +789,8 @@ export function startGame(world) {
   p.spreadTimer = 0;
   p.rapidTimer = 0;
   p.shieldTimer = 0;
+  p.magnetTimer = 0;
+  p.novaCharges = 1;
   p.invulnerable = 1;
   world.state = 'play';
   startWave(world, 1);
@@ -694,6 +811,7 @@ function updateFx(world, dt) {
   }
   world.popups = world.popups.filter((pu) => pu.life > 0);
   if (world.bannerTimer > 0) world.bannerTimer -= dt;
+  if (world.novaFlash > 0) world.novaFlash = Math.max(0, world.novaFlash - dt);
   if (world.comboTimer > 0) {
     world.comboTimer -= dt;
     if (world.comboTimer <= 0) world.combo = 0;
@@ -713,12 +831,14 @@ export function stepWorld(world, dt, input) {
     }
     updatePlayer(world, dt, input);
     // Spawn from the queue, a few at a time, until it is empty.
+    // Surge waves spawn twice as fast.
     if (world.spawnQueue.length > 0) {
       world.spawnTimer -= dt;
       if (world.spawnTimer <= 0 && world.enemies.length < TUNING.maxEnemies) {
         const kind = world.spawnQueue.shift();
         spawnEnemy(world, kind);
-        world.spawnTimer = Math.max(0.10, 0.50 - world.wave * 0.03);
+        const base = Math.max(0.10, 0.50 - world.wave * 0.03);
+        world.spawnTimer = world.surge ? base / 2 : base;
       }
     }
     updateEnemies(world, dt);
@@ -729,8 +849,12 @@ export function stepWorld(world, dt, input) {
     updateFx(world, dt);
     // Wave cleared: queue empty and no enemies left (shardlings included).
     if (world.state === 'play' && world.spawnQueue.length === 0 && world.enemies.length === 0) {
-      const bonus = 100 * world.wave;
+      const bonus = world.surge ? 150 * world.wave : 100 * world.wave;
       world.score += bonus;
+      // Every 4th cleared wave recharges one NOVA.
+      if (world.wave % 4 === 0) {
+        world.player.novaCharges = Math.min(TUNING.novaMaxCharges, world.player.novaCharges + 1);
+      }
       world.state = 'waveclear';
       world.stateTimer = 2.4;
       world.banner = `WAVE ${world.wave} CLEARED  +${bonus}`;
@@ -770,10 +894,13 @@ export function applyShot(world, scene, seed = 7) {
     world.wave = 7;
     world.kills = 96;
     world.shardsCollected = 143;
+    world.novasUsed = 2;
     gameOver(world);
     return;
   }
   if (scene === 'cover') {
+    // v3 showcase: SURGE wave 3 in the FROST DEEP biome — stalkers, a tank,
+    // magnet running, NOVA charged. The frame must read as a new place.
     startGame(world);
     startWave(world, 3);
     // Fast-forward: 8 seconds of scripted play, firing toward the action.
@@ -797,6 +924,17 @@ export function applyShot(world, scene, seed = 7) {
     world.player.x = 420;
     world.player.y = 360;
     world.player.invulnerable = 0;
+    world.player.magnetTimer = TUNING.magnetDuration - 2;
+    world.player.novaCharges = 2;
+    // Guarantee the new enemy kinds are visible in the frame.
+    if (!world.enemies.some((e) => e.kind === 'stalker')) {
+      const s = spawnEnemy(world, 'stalker');
+      s.x = 820; s.y = 170;
+    }
+    if (!world.enemies.some((e) => e.kind === 'tank')) {
+      const t = spawnEnemy(world, 'tank');
+      t.x = 950; t.y = 300;
+    }
     return;
   }
   if (scene === 'boss') {
@@ -845,6 +983,7 @@ export function applyShot(world, scene, seed = 7) {
     world.player.invulnerable = 0;
     world.player.spreadTimer = TUNING.spreadDuration - 3;
     world.player.shieldTimer = TUNING.shieldDuration - 5;
+    world.player.novaCharges = 2;
     return;
   }
   // Unknown scene: fall back to the title screen.
@@ -853,15 +992,19 @@ export function applyShot(world, scene, seed = 7) {
 
 // ---- rendering -----------------------------------------------------------------
 function drawBackground(ctx, world) {
+  // The palette follows the wave's biome, so each wave reads as a new place.
+  const biome = biomeForWave(Math.max(1, world.wave));
   const g = ctx.createLinearGradient(0, 0, 0, VIEW_H);
-  g.addColorStop(0, '#0a0620');
-  g.addColorStop(0.55, '#0b1030');
-  g.addColorStop(1, '#05060f');
+  g.addColorStop(0, biome.top);
+  g.addColorStop(0.55, biome.mid);
+  g.addColorStop(1, biome.bot);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  for (const n of world.nebulas) {
+  for (let i = 0; i < world.nebulas.length; i++) {
+    const n = world.nebulas[i];
+    const hue = biome.hues[i % biome.hues.length];
     const rg = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, n.r);
-    rg.addColorStop(0, `hsla(${n.hue}, 80%, 42%, 0.16)`);
+    rg.addColorStop(0, `hsla(${hue}, 80%, 42%, 0.16)`);
     rg.addColorStop(1, 'hsla(0, 0%, 0%, 0)');
     ctx.fillStyle = rg;
     ctx.fillRect(n.x - n.r, n.y - n.r, n.r * 2, n.r * 2);
@@ -940,6 +1083,47 @@ function drawEnemy(ctx, e) {
       else ctx.lineTo(px, py);
     }
     ctx.closePath();
+    ctx.fill();
+  } else if (e.kind === 'stalker') {
+    // A slim dart; while telegraphing it flashes white — the dash warning.
+    ctx.rotate(e.angle);
+    ctx.beginPath();
+    ctx.moveTo(e.radius + 6, 0);
+    ctx.lineTo(-e.radius, e.radius * 0.7);
+    ctx.lineTo(-e.radius * 0.4, 0);
+    ctx.lineTo(-e.radius, -e.radius * 0.7);
+    ctx.closePath();
+    ctx.fill();
+    if (e.dashState === 'telegraph') {
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, e.radius + 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (e.kind === 'tank') {
+    // A heavy hexagon with an armor ring.
+    ctx.rotate(e.angle);
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const px = Math.cos(a) * e.radius;
+      const py = Math.sin(a) * e.radius;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, e.radius * 0.65, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(5,6,15,0.6)';
+    ctx.beginPath();
+    ctx.arc(0, 0, e.radius * 0.3, 0, Math.PI * 2);
     ctx.fill();
   } else if (e.kind === 'asteroid' || e.kind === 'shardling') {
     ctx.rotate(e.angle);
@@ -1044,6 +1228,7 @@ function drawHud(ctx, world) {
   if (p.spreadTimer > 0) active.push(['SPREAD', Math.ceil(p.spreadTimer), POWERUP_COLORS.SPREAD]);
   if (p.rapidTimer > 0) active.push(['RAPID', Math.ceil(p.rapidTimer), POWERUP_COLORS.RAPID]);
   if (p.shieldTimer > 0) active.push(['SHIELD', Math.ceil(p.shieldTimer), POWERUP_COLORS.SHIELD]);
+  if (p.magnetTimer > 0) active.push(['MAGNET', Math.ceil(p.magnetTimer), POWERUP_COLORS.MAGNET]);
   if (active.length > 0) {
     ctx.font = 'bold 12px "Segoe UI", Verdana, sans-serif';
     const y = world.combo > 1 ? 104 : 84;
@@ -1073,14 +1258,44 @@ function drawHud(ctx, world) {
   ctx.fillStyle = '#7d8db1';
   ctx.font = 'bold 11px "Segoe UI", Verdana, sans-serif';
   ctx.fillText(`HIGH ${Math.max(world.highScore, world.score)}`, 18, 70);
-  // Wave, top right.
+  // Wave, top right — number, biome name, and a progress bar of foes left.
   ctx.textAlign = 'right';
   ctx.font = 'bold 12px "Segoe UI", Verdana, sans-serif';
   ctx.fillStyle = '#7d8db1';
-  ctx.fillText('WAVE', VIEW_W - 18, 22);
+  ctx.fillText(world.surge ? 'SURGE WAVE' : 'WAVE', VIEW_W - 18, 22);
   ctx.font = 'bold 26px "Segoe UI", Verdana, sans-serif';
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = world.surge ? '#facc15' : '#ffffff';
   ctx.fillText(String(Math.max(1, world.wave)), VIEW_W - 18, 50);
+  ctx.font = 'bold 11px "Segoe UI", Verdana, sans-serif';
+  ctx.fillStyle = '#7d8db1';
+  ctx.fillText(biomeForWave(Math.max(1, world.wave)).name, VIEW_W - 18, 68);
+  const total = waveTotal(Math.max(1, world.wave));
+  const left = world.spawnQueue.length + world.enemies.length;
+  const barW = 110;
+  ctx.fillStyle = 'rgba(255,255,255,0.2)';
+  ctx.fillRect(VIEW_W - 18 - barW, 76, barW, 5);
+  ctx.fillStyle = world.surge ? '#facc15' : '#22d3ee';
+  ctx.fillRect(VIEW_W - 18 - barW, 76, barW * (total > 0 ? Math.max(0, 1 - left / total) : 1), 5);
+  // NOVA charges, bottom left — pips + key hint.
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 12px "Segoe UI", Verdana, sans-serif';
+  ctx.fillStyle = '#7d8db1';
+  ctx.fillText('NOVA  [E]', 18, VIEW_H - 34);
+  for (let i = 0; i < TUNING.novaMaxCharges; i++) {
+    ctx.beginPath();
+    ctx.arc(30 + i * 22, VIEW_H - 18, 7, 0, Math.PI * 2);
+    if (i < p.novaCharges) {
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = '#ffffff';
+      ctx.shadowBlur = 8;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    } else {
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
   // Boss HP bar, bottom center, only while a boss lives.
   const boss = world.enemies.find((e) => e.kind === 'boss');
   if (boss) {
@@ -1137,20 +1352,20 @@ function drawTitle(ctx, world) {
   ctx.fillText('Chain pickups for combo multipliers. Survive the waves.', VIEW_W / 2, 276);
   ctx.font = 'bold 16px "Segoe UI", Verdana, sans-serif';
   ctx.fillStyle = '#7d8db1';
-  ctx.fillText('WASD / ARROWS move  ·  MOUSE aim  ·  CLICK or SPACE fire  ·  P pause  ·  M mute', VIEW_W / 2, 316);
+  ctx.fillText('WASD / ARROWS move  ·  MOUSE aim  ·  CLICK or SPACE fire  ·  E / RIGHT-CLICK nova  ·  P pause  ·  M mute', VIEW_W / 2, 310);
   ctx.fillStyle = '#ffd166';
   ctx.font = 'bold 16px "Segoe UI", Verdana, sans-serif';
-  ctx.fillText('BOSS EVERY 5 WAVES — BEWARE THE VOID REAPER', VIEW_W / 2, 344);
+  ctx.fillText('BOSS EVERY 5 WAVES — SURGE EVERY 3 — BEWARE THE VOID REAPER', VIEW_W / 2, 348);
   const blink = 0.65 + 0.35 * Math.sin(world.time * 4);
   ctx.globalAlpha = blink;
   ctx.fillStyle = '#22d3ee';
   ctx.font = 'bold 24px "Segoe UI", Verdana, sans-serif';
-  ctx.fillText('PRESS ENTER OR CLICK TO START', VIEW_W / 2, 368);
+  ctx.fillText('PRESS ENTER OR CLICK TO START', VIEW_W / 2, 394);
   ctx.globalAlpha = 1;
   if (world.highScore > 0) {
     ctx.fillStyle = '#ffd166';
     ctx.font = 'bold 16px "Segoe UI", Verdana, sans-serif';
-    ctx.fillText(`HIGH SCORE  ${world.highScore}`, VIEW_W / 2, 404);
+    ctx.fillText(`HIGH SCORE  ${world.highScore}`, VIEW_W / 2, 430);
   }
 }
 
@@ -1175,7 +1390,7 @@ function drawGameOver(ctx, world) {
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#cfe8ff';
   ctx.font = '20px "Segoe UI", Verdana, sans-serif';
-  ctx.fillText(`Wave reached: ${world.finalWave}    ·    Kills: ${world.kills}    ·    Shards: ${world.shardsCollected}    ·    Bosses: ${world.bossesSlain}`, VIEW_W / 2, 292);
+  ctx.fillText(`Wave reached: ${world.finalWave}    ·    Kills: ${world.kills}    ·    Shards: ${world.shardsCollected}    ·    Bosses: ${world.bossesSlain}    ·    Novas: ${world.novasUsed}`, VIEW_W / 2, 292);
   if (world.newHighScore) {
     ctx.fillStyle = '#ffd166';
     ctx.font = 'bold 22px "Segoe UI", Verdana, sans-serif';
@@ -1308,6 +1523,11 @@ export function renderWorld(ctx, world) {
     ctx.globalAlpha = 1;
     drawHud(ctx, world);
     drawBanner(ctx, world);
+    // NOVA flash: a white veil that fades as the blast goes off.
+    if (world.novaFlash > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${Math.min(0.55, world.novaFlash)})`;
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    }
   }
   ctx.restore();
   if (world.state === 'title') drawTitle(ctx, world);
@@ -1423,6 +1643,10 @@ function boot() {
       else if (world.state === 'pause') world.state = 'play';
       return;
     }
+    if (k === 'e') {
+      if (world.state === 'play') fireNova(world);
+      return;
+    }
     if (k === 'enter') {
       if (world.state === 'title' || world.state === 'gameover') {
         ensureAudio();
@@ -1445,6 +1669,10 @@ function boot() {
   canvas.addEventListener('mousemove', aimFromEvent);
   canvas.addEventListener('mousedown', (e) => {
     aimFromEvent(e);
+    if (e.button === 2) {
+      if (world.state === 'play') fireNova(world);
+      return;
+    }
     input.mouseDown = true;
     updateKeys();
     if (world.state === 'title' || world.state === 'gameover') {
@@ -1452,6 +1680,7 @@ function boot() {
       startGame(world);
     }
   });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('mouseup', () => {
     input.mouseDown = false;
     updateKeys();

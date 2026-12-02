@@ -107,7 +107,7 @@ Nama file berurutan supaya yang pertama (cover) adalah gameplay.
   1. BIOME per wave — 3 palet berputar (VOID VIOLET / EMBER NEBULA /
      FROST DEEP): gradien latar + hue nebula + warna banner berubah tiap
      wave; nama biome tampil di banner wave. Screenshot cover (wave 3 =
-     EMBER) dan boss (wave 5 = FROST) langsung terlihat berbeda.
+     FROST) dan boss (wave 5 = EMBER) langsung terlihat berbeda.
   2. Musuh baru: STALKER (wave ≥2, cepat, telegraph 0,5 dtk lalu dash
      ke pemain) + TANK (wave ≥4, lambat, HP 8, radius 30, drop 4 shard).
   3. NOVA BOMB — sumber daya aktif: 1 charge di awal (maks 2), tombol E /
