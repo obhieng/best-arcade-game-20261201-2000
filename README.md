@@ -31,7 +31,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts   # writes out/game, out/scr
 ```
 
 Screenshots in `screenshots/` are fixed renders of the game (seeded scenes:
-cover, title, wave-clear, game over), so the entrypoint writes byte-identical
+cover, title, boss fight, game over), so the entrypoint writes byte-identical
 output on every run.
 
 ## License

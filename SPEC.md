@@ -68,7 +68,7 @@ Deterministik: main.ts menjalankan game di headless Chrome pada state
 tetap (seeded RNG + skrip aksi tetap) lalu screenshot:
 1. cover — gameplay wave 3 ramai (musuh + shard + peluru + combo x4).
 2. title — title screen lengkap.
-3. wave-clear / power-up — gameplay wave 5 dengan power-up aktif.
+3. boss — pertarungan boss VOID REAPER wave 5 (HP bar boss + power-up aktif).
 4. gameover — layar GAME OVER dengan FINAL SCORE.
 Nama file berurutan supaya yang pertama (cover) adalah gameplay.
 

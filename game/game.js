@@ -39,6 +39,9 @@ export const TUNING = {
   shardValue: 10,
   maxEnemies: 42,
   maxParticles: 320,
+  hitStopElite: 0.05,
+  hitStopBoss: 0.12,
+  bossScore: 2000,
 };
 
 export const ENEMY_KINDS = {
@@ -47,6 +50,9 @@ export const ENEMY_KINDS = {
   asteroid: { radius: 22, hp: 3, speed: 55, score: 60, color: '#9aa7bd' },
   shardling: { radius: 10, hp: 1, speed: 130, score: 25, color: '#8d99ae' },
   elite: { radius: 26, hp: 12, speed: 68, score: 300, color: '#ffd166' },
+  // VOID REAPER: the boss. One per wave multiple of 5, three attack phases
+  // as its hull fails. hp scales with wave in spawnEnemy.
+  boss: { radius: 46, hp: 50, speed: 55, score: 2000, color: '#ff2e63' },
 };
 
 export const POWERUP_KINDS = ['SPREAD', 'RAPID', 'SHIELD', 'LIFE'];
@@ -57,19 +63,20 @@ export const POWERUP_COLORS = {
   LIFE: '#ffd166',
 };
 
-// How many of each enemy a wave fields. Later waves add weavers, asteroids and,
-// every 5th wave, one elite.
+// How many of each enemy a wave fields. Later waves add weavers, asteroids,
+// elites on waves 6/9/12/... and, every 5th wave, one VOID REAPER boss.
 export function waveComposition(wave) {
   const drones = 5 + wave * 2;
   const weavers = wave >= 2 ? 1 + Math.floor(wave / 2) : 0;
   const asteroids = wave >= 3 ? Math.floor(wave / 2) : 0;
-  const elites = wave % 5 === 0 ? 1 : 0;
-  return { drone: drones, weaver: weavers, asteroid: asteroids, elite: elites };
+  const elites = wave >= 6 && wave % 5 !== 0 && wave % 3 === 0 ? 1 : 0;
+  const boss = wave >= 5 && wave % 5 === 0 ? 1 : 0;
+  return { drone: drones, weaver: weavers, asteroid: asteroids, elite: elites, boss };
 }
 
 export function waveTotal(wave) {
   const c = waveComposition(wave);
-  return c.drone + c.weaver + c.asteroid + c.elite;
+  return c.drone + c.weaver + c.asteroid + c.elite + c.boss;
 }
 
 // Score for destroying an enemy of a kind, before the combo multiplier applies
@@ -141,6 +148,8 @@ export function createWorld(seed = 7) {
     banner: '',
     bannerTimer: 0,
     shake: 0,
+    hitStop: 0,
+    bossesSlain: 0,
     newHighScore: false,
     finalScore: 0,
     finalWave: 0,
@@ -152,7 +161,7 @@ export function startWave(world, n) {
   world.wave = n;
   const comp = waveComposition(n);
   const queue = [];
-  for (const kind of ['drone', 'weaver', 'asteroid', 'elite']) {
+  for (const kind of ['drone', 'weaver', 'asteroid', 'elite', 'boss']) {
     for (let i = 0; i < comp[kind]; i++) queue.push(kind);
   }
   // Shuffle the queue with the world's seeded RNG so the spawn order is fixed.
@@ -184,22 +193,35 @@ export function spawnEnemy(world, kind) {
     if (dx * dx + dy * dy > 220 * 220) break;
   }
   const speedScale = 1 + (world.wave - 1) * 0.045;
+  // Boss hull grows with the wave it guards.
+  const bonusHp = kind === 'elite'
+    ? Math.floor(world.wave / 5)
+    : kind === 'boss' ? world.wave * 2 : 0;
   const enemy = {
     kind,
     x, y,
     vx: 0, vy: 0,
     radius: def.radius,
-    hp: def.hp + (kind === 'elite' ? Math.floor(world.wave / 5) : 0),
-    maxHp: def.hp + (kind === 'elite' ? Math.floor(world.wave / 5) : 0),
+    hp: def.hp + bonusHp,
+    maxHp: def.hp + bonusHp,
     speed: def.speed * speedScale,
     color: def.color,
     phase: rng() * Math.PI * 2,
     fireTimer: 1 + rng() * 1.4,
+    summonTimer: 4,
+    attackCount: 0,
+    enraged: false,
     hitFlash: 0,
     spin: (rng() - 0.5) * 1.6,
     angle: rng() * Math.PI * 2,
   };
   world.enemies.push(enemy);
+  if (kind === 'boss') {
+    world.banner = '⚠ VOID REAPER ⚠';
+    world.bannerTimer = 2.4;
+    world.shake = Math.max(world.shake, 8);
+    if (typeof window !== 'undefined') sfxHit();
+  }
   return enemy;
 }
 
@@ -226,6 +248,17 @@ export function playerFire(world) {
     fireBullet(world, p.angle + 0.22);
   } else {
     fireBullet(world, p.angle);
+  }
+  // Muzzle flash: two short-lived sparks at the gun tip.
+  for (let i = 0; i < 2; i++) {
+    if (world.particles.length >= TUNING.maxParticles) break;
+    const a = p.angle + (i === 0 ? -0.25 : 0.25);
+    world.particles.push({
+      x: p.x + Math.cos(p.angle) * (p.radius + 12),
+      y: p.y + Math.sin(p.angle) * (p.radius + 12),
+      vx: Math.cos(a) * 160, vy: Math.sin(a) * 160,
+      life: 0.06, maxLife: 0.06, size: 3, color: '#ffd166',
+    });
   }
   if (typeof window !== 'undefined') sfxShoot();
 }
@@ -292,7 +325,7 @@ function updateEnemies(world, dt) {
       e.angle = Math.atan2(dy, dx);
       e.fireTimer -= dt;
       if (e.fireTimer <= 0 && dist < 560 && world.state === 'play') {
-        e.fireTimer = 1.5 + world.rng() * 0.8;
+        e.fireTimer = Math.max(0.9, 1.5 - world.wave * 0.02) + world.rng() * 0.8;
         world.enemyBullets.push({
           x: e.x, y: e.y,
           vx: (dx / dist) * 230, vy: (dy / dist) * 230,
@@ -325,6 +358,57 @@ function updateEnemies(world, dt) {
             vx: Math.cos(a) * 250, vy: Math.sin(a) * 250,
             life: 3,
           });
+        }
+      }
+    }
+    if (e.kind === 'boss') {
+      // VOID REAPER: slow chase, three attack phases as its hull fails.
+      const frac = e.hp / e.maxHp;
+      if (frac < 1 / 3 && !e.enraged) {
+        e.enraged = true;
+        addPopup(world, e.x, e.y - 56, 'ENRAGED!', '#ff2e63');
+        world.shake = Math.max(world.shake, 7);
+      }
+      const rage = e.enraged ? 1.4 : 1;
+      e.vx = (dx / dist) * e.speed * rage;
+      e.vy = (dy / dist) * e.speed * rage;
+      e.x += e.vx * dt;
+      e.y += e.vy * dt;
+      e.angle += dt * 0.8;
+      e.fireTimer -= dt;
+      if (e.fireTimer <= 0 && world.state === 'play') {
+        // Phase 1: radial bursts only. Phase 2+: alternate radial / aimed 5-spread.
+        const aimed = frac <= 2 / 3 && e.attackCount % 2 === 1;
+        e.attackCount += 1;
+        if (aimed) {
+          const base = Math.atan2(dy, dx);
+          for (const off of [-0.4, -0.2, 0, 0.2, 0.4]) {
+            world.enemyBullets.push({
+              x: e.x, y: e.y,
+              vx: Math.cos(base + off) * 260, vy: Math.sin(base + off) * 260,
+              life: 3,
+            });
+          }
+        } else {
+          for (let i = 0; i < 12; i++) {
+            const a = (i / 12) * Math.PI * 2 + e.phase;
+            world.enemyBullets.push({
+              x: e.x, y: e.y,
+              vx: Math.cos(a) * 210, vy: Math.sin(a) * 210,
+              life: 3.5,
+            });
+          }
+        }
+        e.fireTimer = e.enraged ? 2.0 : frac > 2 / 3 ? 2.6 : 1.8;
+      }
+      // Phase 2+: summon drone escorts every 4 s.
+      e.summonTimer -= dt;
+      if (e.summonTimer <= 0 && frac <= 2 / 3 && world.enemies.length < TUNING.maxEnemies - 3) {
+        e.summonTimer = 4;
+        for (let i = 0; i < 3; i++) {
+          const s = spawnEnemy(world, 'drone');
+          s.x = e.x + (world.rng() - 0.5) * 90;
+          s.y = e.y + (world.rng() - 0.5) * 90;
         }
       }
     }
@@ -398,9 +482,20 @@ export function killEnemy(world, enemy) {
   world.kills++;
   world.score += scoreForKill(enemy.kind);
   addPopup(world, enemy.x, enemy.y, `+${scoreForKill(enemy.kind)}`, '#ffd166');
-  explode(world, enemy.x, enemy.y, enemy.color, enemy.kind === 'elite' ? 34 : 18);
-  const shards = enemy.kind === 'elite' ? 5 : enemy.kind === 'asteroid' ? 3 : 2;
+  explode(world, enemy.x, enemy.y, enemy.color, enemy.kind === 'boss' ? 40 : enemy.kind === 'elite' ? 34 : 18);
+  const shards = enemy.kind === 'boss' ? 12 : enemy.kind === 'elite' ? 5 : enemy.kind === 'asteroid' ? 3 : 2;
   for (let i = 0; i < shards; i++) dropShard(world, enemy.x, enemy.y);
+  if (enemy.kind === 'boss') {
+    // Boss down: hit-stop freeze, a guaranteed power-up, and a big moment.
+    world.hitStop = TUNING.hitStopBoss;
+    world.bossesSlain += 1;
+    world.shake = Math.min(14, world.shake + 8);
+    addPopup(world, enemy.x, enemy.y - 56, 'BOSS DOWN!', '#ff2e63');
+    const kind = pick(world.rng, POWERUP_KINDS);
+    world.powerups.push({ x: enemy.x, y: enemy.y, kind, life: 10 });
+  } else if (enemy.kind === 'elite') {
+    world.hitStop = TUNING.hitStopElite;
+  }
   if (enemy.kind === 'asteroid') {
     for (let i = 0; i < 2; i++) {
       const s = spawnEnemy(world, 'shardling');
@@ -439,7 +534,7 @@ function collidePlayer(world) {
     const rr = p.radius + e.radius - 4;
     if (dx * dx + dy * dy > rr * rr) continue;
     hurtPlayer(world, e.x, e.y);
-    if (e.kind !== 'elite') {
+    if (e.kind !== 'elite' && e.kind !== 'boss') {
       e.hp -= 2;
       if (e.hp <= 0) killEnemy(world, e);
     }
@@ -609,6 +704,13 @@ function updateFx(world, dt) {
 export function stepWorld(world, dt, input) {
   world.time += dt;
   if (world.state === 'play') {
+    // Hit-stop: a brief freeze on elite/boss kills. FX keep decaying so the
+    // frame still feels alive; gameplay resumes when the timer runs out.
+    if (world.hitStop > 0) {
+      world.hitStop -= dt;
+      updateFx(world, dt);
+      return;
+    }
     updatePlayer(world, dt, input);
     // Spawn from the queue, a few at a time, until it is empty.
     if (world.spawnQueue.length > 0) {
@@ -616,7 +718,7 @@ export function stepWorld(world, dt, input) {
       if (world.spawnTimer <= 0 && world.enemies.length < TUNING.maxEnemies) {
         const kind = world.spawnQueue.shift();
         spawnEnemy(world, kind);
-        world.spawnTimer = Math.max(0.12, 0.55 - world.wave * 0.03);
+        world.spawnTimer = Math.max(0.10, 0.50 - world.wave * 0.03);
       }
     }
     updateEnemies(world, dt);
@@ -694,12 +796,16 @@ export function applyShot(world, scene, seed = 7) {
     // Park the ship in clear space so it reads as the hero of the frame.
     world.player.x = 420;
     world.player.y = 360;
+    world.player.invulnerable = 0;
     return;
   }
-  if (scene === 'waveclear') {
+  if (scene === 'boss') {
+    // v2 showcase: mid-fight against the VOID REAPER on wave 5.
     startGame(world);
     startWave(world, 5);
-    for (let i = 0; i < 900; i++) {
+    let bossSeen = false;
+    let fightTicks = 0;
+    for (let i = 0; i < 2400; i++) {
       const t = i / 60;
       const input = {
         up: Math.sin(t * 1.5) > 0.2,
@@ -711,24 +817,32 @@ export function applyShot(world, scene, seed = 7) {
         aimY: 240 + Math.sin(t * 1.0) * 150,
       };
       stepWorld(world, 1 / 60, input);
-      if (world.state === 'waveclear') break;
+      if (world.enemies.some((e) => e.kind === 'boss')) {
+        if (!bossSeen) { bossSeen = true; fightTicks = 0; }
+        else fightTicks++;
+        if (fightTicks >= 240) break;
+      }
       if (world.state !== 'play') break;
     }
-    // Show the wave-clear banner with a power-up running, even if the sim ended early.
-    if (world.state !== 'waveclear') {
-      world.state = 'waveclear';
-      world.stateTimer = 2.4;
-      world.banner = `WAVE 5 CLEARED  +500`;
-      world.bannerTimer = 2.4;
-      world.score = 9320;
-      world.wave = 5;
-      // A cleared wave has no enemies left on screen.
-      world.enemies = [];
-      world.enemyBullets = [];
+    // Guarantee the boss is on screen even if the sim ended early.
+    if (!world.enemies.some((e) => e.kind === 'boss')) {
+      world.state = 'play';
+      const b = spawnEnemy(world, 'boss');
+      b.x = 900;
+      b.y = 160;
+      b.hp = Math.floor(b.maxHp * 0.55);
     }
+    // Mid-fight frame: boss damaged, player powered up, banner fresh.
+    const boss = world.enemies.find((e) => e.kind === 'boss');
+    if (boss && boss.hp >= boss.maxHp) boss.hp = Math.floor(boss.maxHp * 0.55);
+    world.banner = '⚠ VOID REAPER ⚠';
+    world.bannerTimer = 2.4;
     world.lives = 3;
-    world.player.x = 640;
-    world.player.y = 350;
+    world.combo = 5;
+    world.comboTimer = TUNING.comboWindow;
+    world.player.x = 420;
+    world.player.y = 360;
+    world.player.invulnerable = 0;
     world.player.spreadTimer = TUNING.spreadDuration - 3;
     world.player.shieldTimer = TUNING.shieldDuration - 5;
     return;
@@ -863,6 +977,31 @@ function drawEnemy(ctx, e) {
     ctx.beginPath();
     ctx.arc(0, 0, e.radius * 0.35, 0, Math.PI * 2);
     ctx.fill();
+  } else if (e.kind === 'boss') {
+    ctx.rotate(e.angle);
+    ctx.beginPath();
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const r = i % 2 === 0 ? e.radius : e.radius * 0.72;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#ff8fab';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, e.radius * 0.62, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.75 + 0.25 * Math.sin(e.angle * 4);
+    ctx.beginPath();
+    ctx.arc(0, 0, e.radius * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
   }
   ctx.restore();
   if (e.maxHp > 1 && e.hp < e.maxHp) {
@@ -942,6 +1081,24 @@ function drawHud(ctx, world) {
   ctx.font = 'bold 26px "Segoe UI", Verdana, sans-serif';
   ctx.fillStyle = '#ffffff';
   ctx.fillText(String(Math.max(1, world.wave)), VIEW_W - 18, 50);
+  // Boss HP bar, bottom center, only while a boss lives.
+  const boss = world.enemies.find((e) => e.kind === 'boss');
+  if (boss) {
+    const barW = 420;
+    const barX = VIEW_W / 2 - barW / 2;
+    const barY = VIEW_H - 26;
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 13px "Segoe UI", Verdana, sans-serif';
+    ctx.fillStyle = boss.enraged ? '#ff2e63' : '#ff8fab';
+    ctx.fillText(boss.enraged ? 'VOID REAPER — ENRAGED' : 'VOID REAPER', VIEW_W / 2, barY - 8);
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(barX, barY, barW, 9);
+    ctx.fillStyle = '#ff2e63';
+    ctx.fillRect(barX, barY, barW * Math.max(0, boss.hp / boss.maxHp), 9);
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(barX, barY, barW, 9);
+  }
   ctx.textAlign = 'center';
 }
 
@@ -981,6 +1138,9 @@ function drawTitle(ctx, world) {
   ctx.font = 'bold 16px "Segoe UI", Verdana, sans-serif';
   ctx.fillStyle = '#7d8db1';
   ctx.fillText('WASD / ARROWS move  ·  MOUSE aim  ·  CLICK or SPACE fire  ·  P pause  ·  M mute', VIEW_W / 2, 316);
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 16px "Segoe UI", Verdana, sans-serif';
+  ctx.fillText('BOSS EVERY 5 WAVES — BEWARE THE VOID REAPER', VIEW_W / 2, 344);
   const blink = 0.65 + 0.35 * Math.sin(world.time * 4);
   ctx.globalAlpha = blink;
   ctx.fillStyle = '#22d3ee';
@@ -1015,12 +1175,15 @@ function drawGameOver(ctx, world) {
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#cfe8ff';
   ctx.font = '20px "Segoe UI", Verdana, sans-serif';
-  ctx.fillText(`Wave reached: ${world.finalWave}    ·    Kills: ${world.kills}    ·    Shards: ${world.shardsCollected}`, VIEW_W / 2, 292);
+  ctx.fillText(`Wave reached: ${world.finalWave}    ·    Kills: ${world.kills}    ·    Shards: ${world.shardsCollected}    ·    Bosses: ${world.bossesSlain}`, VIEW_W / 2, 292);
   if (world.newHighScore) {
     ctx.fillStyle = '#ffd166';
     ctx.font = 'bold 22px "Segoe UI", Verdana, sans-serif';
     ctx.fillText('★ NEW HIGH SCORE! ★', VIEW_W / 2, 330);
   }
+  ctx.fillStyle = '#7d8db1';
+  ctx.font = '16px "Segoe UI", Verdana, sans-serif';
+  ctx.fillText('TIP: Chain shards fast — each pickup raises your combo multiplier.', VIEW_W / 2, 356);
   const blink = 0.65 + 0.35 * Math.sin(world.time * 4);
   ctx.globalAlpha = blink;
   ctx.fillStyle = '#22d3ee';

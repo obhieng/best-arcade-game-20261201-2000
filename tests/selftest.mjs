@@ -34,11 +34,15 @@ test('RNG is deterministic for a fixed seed', () => {
   assert.notEqual(a(), c());
 });
 
-test('wave composition grows and elites arrive every 5th wave', () => {
-  assert.deepEqual(waveComposition(1), { drone: 7, weaver: 0, asteroid: 0, elite: 0 });
-  assert.equal(waveComposition(5).elite, 1);
-  assert.equal(waveComposition(4).elite, 0);
-  assert.equal(waveComposition(10).elite, 1);
+test('wave composition grows, bosses every 5th wave, elites on 6/9/12', () => {
+  assert.deepEqual(waveComposition(1), { drone: 7, weaver: 0, asteroid: 0, elite: 0, boss: 0 });
+  assert.equal(waveComposition(5).boss, 1);
+  assert.equal(waveComposition(5).elite, 0);
+  assert.equal(waveComposition(4).boss, 0);
+  assert.equal(waveComposition(6).elite, 1);
+  assert.equal(waveComposition(6).boss, 0);
+  assert.equal(waveComposition(9).elite, 1);
+  assert.equal(waveComposition(10).boss, 1);
   assert.equal(waveTotal(1), 7);
   assert.ok(waveTotal(10) > waveTotal(1));
   assert.ok(Number.isFinite(waveTotal(100)));
@@ -180,6 +184,58 @@ test('edge cases: empty wave, huge wave, zero lives at start', () => {
   assert.ok(waveComposition(0).drone >= 0);
 });
 
+test('boss spawns on wave 5 with a warning banner and scaled hull', () => {
+  const w = createWorld(7);
+  startGame(w);
+  startWave(w, 5);
+  const b = spawnEnemy(w, 'boss');
+  assert.equal(b.hp, 50 + 5 * 2);
+  assert.equal(b.maxHp, 50 + 5 * 2);
+  assert.equal(b.radius, 46);
+  assert.ok(w.banner.includes('REAPER'));
+  assert.ok(w.bannerTimer > 0);
+});
+
+test('boss kill pays 2000, counts the slay, drops 12 shards + a power-up, hit-stops', () => {
+  const w = createWorld(7);
+  startGame(w);
+  const b = spawnEnemy(w, 'boss');
+  const before = w.score;
+  const shardsBefore = w.shards.length;
+  killEnemy(w, b);
+  assert.equal(w.score, before + 2000);
+  assert.equal(w.bossesSlain, 1);
+  assert.equal(w.kills, 1);
+  assert.ok(w.shards.length >= shardsBefore + 12);
+  assert.equal(w.powerups.length, 1);
+  assert.equal(w.hitStop, TUNING.hitStopBoss);
+  assert.ok(!w.enemies.includes(b));
+});
+
+test('elite kill triggers a short hit-stop; hit-stop freezes gameplay', () => {
+  const w = createWorld(7);
+  startGame(w);
+  const e = spawnEnemy(w, 'elite');
+  killEnemy(w, e);
+  assert.equal(w.hitStop, TUNING.hitStopElite);
+  const mover = spawnEnemy(w, 'drone');
+  const xBefore = mover.x;
+  const yBefore = mover.y;
+  stepWorld(w, 1 / 60, idleInput);
+  assert.equal(mover.x, xBefore);
+  assert.equal(mover.y, yBefore);
+  assert.ok(w.hitStop < TUNING.hitStopElite);
+});
+
+test('boss enrages below one third hull', () => {
+  const w = createWorld(7);
+  startGame(w);
+  const b = spawnEnemy(w, 'boss');
+  b.hp = Math.floor(b.maxHp / 4);
+  stepWorld(w, 1 / 60, idleInput);
+  assert.equal(b.enraged, true);
+});
+
 test('screenshot scenes are fixed and reproducible', () => {
   const snapshot = (scene) => {
     const w = createWorld(7);
@@ -190,7 +246,7 @@ test('screenshot scenes are fixed and reproducible', () => {
       combo: w.combo, banner: w.banner, finalScore: w.finalScore,
     });
   };
-  for (const scene of ['title', 'cover', 'waveclear', 'gameover']) {
+  for (const scene of ['title', 'cover', 'boss', 'gameover']) {
     assert.equal(snapshot(scene), snapshot(scene), `${scene} must reproduce`);
   }
   const w = createWorld(7);
@@ -201,7 +257,11 @@ test('screenshot scenes are fixed and reproducible', () => {
   assert.equal(w2.state, 'gameover');
   assert.equal(w2.finalScore, 18740);
   const w3 = createWorld(7);
-  applyShot(w3, 'waveclear', 7);
-  assert.equal(w3.state, 'waveclear');
-  assert.ok(w3.banner.includes('CLEARED'));
+  applyShot(w3, 'boss', 7);
+  assert.equal(w3.state, 'play');
+  assert.equal(w3.wave, 5);
+  const boss = w3.enemies.find((e) => e.kind === 'boss');
+  assert.ok(boss, 'boss scene must show the VOID REAPER');
+  assert.ok(boss.hp < boss.maxHp, 'boss must be mid-fight, hull damaged');
+  assert.ok(w3.banner.includes('REAPER'));
 });

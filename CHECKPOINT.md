@@ -1,6 +1,6 @@
 # CHECKPOINT — best-arcade-game-20261201-2000
 
-## Status: BUILDING v1 (2 Des 2026 ~03:12 WIB)
+## Status: v1 SELESAI — ter-commit + ter-push + check ulang tercatat (2 Des 2026 ~03:33 WIB)
 - Perintah Noe 1 Des 05:25 WIB: "bangun" (by-name).
 - Dev buka 2 Des 03:00 WIB (starts_at 2026-12-01T20:00Z) — terverifikasi live
   run ini via leaderboard + competition object.
@@ -30,28 +30,64 @@
        Starter main.ts + vendor/makefun-game.ts + kit.json + shots.json +
        serve.ts dibaca run ini. Pola kit: main.ts salin game/ + screenshots/
        lalu buildDossier; screenshot via ?shot=<scene>&seed=N (shots.json).
-- [ ] 6. Kit init di repo (anchor) — SEBELUM tulis kode.
-- [ ] 6. Buat repo GitHub publik obhieng/best-arcade-game-20261201-2000
-       (SETELAH buka — sudah buka) + LICENSE MIT + README.
-- [ ] 7. Tulis game/ fresh: index.html + game.js + style.css (≥5 giliran
-       berteks, kode sendiri).
-- [ ] 8. Tulis main.ts fresh dari SPEC (deterministik, 2-run byte-identik).
-- [ ] 9. Screenshot headless 4 file (≤1280x480, ≤256 KiB) + verifikasi visual.
-- [ ] 10. Selftest: RNG/wave/skor/kombo/game-over + kasus pinggiran, 100%.
-- [ ] 11. Audit keamanan (tanpa secret, tanpa .env) + nobody test.
-- [ ] 12. makefun check 0 gagal + bundle dry-run.
-- [ ] 13. Commit+push v1. Lapor ke parent (list pendek + sumber).
+- [x] 6. Kit init di repo (anchor ef6ed39, drand round 34450936) + buat repo
+       GitHub publik obhieng/best-arcade-game-20261201-2000 + LICENSE MIT +
+       README. Repo: https://github.com/obhieng/best-arcade-game-20261201-2000
+- [x] 7. Tulis game/ fresh: index.html + game.js + style.css (≥5 giliran
+       berteks, kode sendiri). Judul: VOID HARVEST — Salvage Run.
+- [x] 8. Tulis main.ts fresh dari SPEC (deterministik, 2-run byte-identik).
+- [x] 9. Screenshot headless 4 file (1280x480, 28–48 KB) + verifikasi visual.
+       2 cacat diperbaiki + render ulang (banner WAVE 1 menimpa FINAL SCORE;
+       kapal menutupi skor di wave-clear).
+- [x] 10. Selftest: 15/15 PASS (node --test tests/selftest.mjs).
+- [x] 11. Audit keamanan bersih (tanpa secret, tanpa .env) + nobody test
+       LOLOS (UID 65534, exit 0).
+- [x] 12. makefun check ulang 2 Des ~03:33 WIB pada commit ec20bac:
+       5 passed, 1 failed, 16 skipped, 3 at-submission (total 25).
+       Passed: competition_open, snapshot (18 file, 277.509 byte),
+       license_osi (MIT), entrypoint (main.ts, node22),
+       repo_created_after_open (beacon ef6ed3992534781d8e8a9a5c86e4a2364a172664,
+       2026-12-01T20:16:12Z >= buka 20:00Z).
+       Failed: transcripts_present — pekerjaan BUNDLE parent, bukan builder.
+       At-submission: repo_owner, source_bundle, duplicate_snapshot.
+- [x] 13. Commit+push v1: ec20bac0cb5843ca06a1b20b6a3b54badfc14fd3
+       (16 file, tree clean), push terverifikasi ls-remote = ec20bac.
+       Lapor ke parent: v1 selesai, TIDAK submit.
 - [ ] 14. v2 sebelum 15:00 WIB, v3 sebelum 21:00 WIB (perintah lanjutan).
+       Ide v2 (lock-first, v1 tetap pick): boss tiap wave kelipatan 5,
+       juiciness (screen shake, hit-stop, flash), keseimbangan wave,
+       polish title/game-over.
+- [x] 14a. v2 dimulai 2 Des ~11:40 WIB: branch `v2` dari ec20bac, tag `v1`
+       = ec20bac (master tetap v1, bisa dipulihkan). Kit sha terverifikasi
+       cocok (tarball 35806a9e…). Ronde 1 live: 4301 entri ter-rank
+       (board hidden, skor tak terlihat) — v2 harus menonjol visual.
+       Rencana v2: boss VOID REAPER tiap wave kelipatan 5 (3 fase, HP bar,
+       radial/aimed/summon), hit-stop + muzzle flash, pacing spawn lebih
+       cepat, polish title/game-over, shot 3 jadi adegan boss.
 
 ## Kit
-- Level situs: (diisi sesudah HEAD kit)
-- kit.json sha lokal vs x-kit-sha256 situs: (diisi sesudah download)
+- Level situs: 91
+- kit.json sha lokal vs x-kit-sha256 situs: cocok —
+  9cfc9a9243b01682755285557384453bdb95a9de1fbf5f21a2a17fb63fdc48d7;
+  tarball 35806a9e7badb658f60e84f158acdf01a903469710e3256bcb7ba66f4ddd3b86.
 
 ## Validasi v1
-- makefun check: (belum jalan)
-- nobody test: (belum jalan)
-- screenshot: (belum dibuat)
-- 2-run deterministik sha256: (belum dicek)
+- makefun check (ulang, 2 Des ~03:33 WIB, commit ec20bac): 5 passed, 1 failed
+  (transcripts_present — tugas bundle parent), 16 skipped, 3 at-submission.
+- nobody test: LOLOS (UID 65534, exit 0).
+- screenshot: 4 file JPEG 1280x480, 28–48 KB, HUD lengkap, terverifikasi visual.
+- 2-run deterministik sha256 dossier: 49b1eb781b90d1c7fb187b6383478fea0fed12ab9c5b7483702148e7caa3bb77 (identik di 2 run).
+- selftest: 15/15 PASS.
+- Repo: https://github.com/obhieng/best-arcade-game-20261201-2000 — HEAD ec20bac0cb5843ca06a1b20b6a3b54badfc14fd3, push terverifikasi.
+
+## Riwayat security notice (izin per-notice, perintah Noe 28 Nov 2026)
+- call_01a2333ccf0975c4bfa91fe82e4ad134 — resume ke-1 (izin diberikan).
+- call_01a2333ddc987595a3f0f8dea5403956 — resume ke-2 (izin diberikan).
+- call_01a2334b6b7f738ba76ed6d4abc5a663 — resume ke-3 (izin diberikan).
+- call_01a2334deca2767b9ba65795403b1e1b — resume ke-4 (izin diberikan).
+- call_01a2334f4cda70d38aeddf12114e5f35 — muncul pada exec `makefun check`
+  resume ke-4; hasil check SUDAH didapat sebelum notice, CHECKPOINT ditulis
+  parent via file tools tanpa exec — TIDAK ada spawn baru untuk notice ini.
 
 ## Submit
 - TIDAK submit di tugas ini. Status: menunggu tap eksplisit Noe.
