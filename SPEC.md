@@ -93,6 +93,54 @@ Nama file berurutan supaya yang pertama (cover) adalah gameplay.
   Entri judged TANPA duel lolos BUKAN VERIFIED-READY (duel harness belum
   bisa memutuskan; house judge tak terjangkau dari VM).
 
+## v3 — rencana + kritik (ditulis 2 Des ~12:45 WIB, sebelum build)
+- Fakta board ronde 1 (live, run ini): board "hidden", entries [], ranked
+  4301, next_at 2026-12-02T08:00Z (= 15:00 WIB); leaderboard scores_visible
+  false, placements_held. 5 atas/5 bawah TIDAK tersedia tanpa sesi login —
+  UNAVAILABLE, jangan dikarang. Arah v3 dipilih dari kriteria judge
+  (screenshot + outline source, pairwise) + celah v2, bukan dari board.
+- Celah v2 yang dijawab v3: (a) semua wave terlihat sama di screenshot —
+  latar tidak berubah; (b) hanya 3 musuh dasar + elite + boss, variasi
+  perilaku sedikit; (c) tidak ada keputusan aktif pemain selain aim/move —
+  tanpa sumber daya yang dikelola; (d) power-up semua pasif/timer.
+- SATU set perubahan BESAR v3 ("BIOMES + NOVA"):
+  1. BIOME per wave — 3 palet berputar (VOID VIOLET / EMBER NEBULA /
+     FROST DEEP): gradien latar + hue nebula + warna banner berubah tiap
+     wave; nama biome tampil di banner wave. Screenshot cover (wave 3 =
+     EMBER) dan boss (wave 5 = FROST) langsung terlihat berbeda.
+  2. Musuh baru: STALKER (wave ≥2, cepat, telegraph 0,5 dtk lalu dash
+     ke pemain) + TANK (wave ≥4, lambat, HP 8, radius 30, drop 4 shard).
+  3. NOVA BOMB — sumber daya aktif: 1 charge di awal (maks 2), tombol E /
+     klik kanan; hancurkan semua peluru musuh + 6 damage ke semua musuh
+     (boss hanya 6, tidak insta-kill), kilat layar + shake besar; +1
+     charge tiap boss mati dan tiap wave clear kelipatan 4. HUD: pip NOVA
+     kiri bawah + hint tombol.
+  4. SURGE WAVE — tiap wave kelipatan 3 yang BUKAN wave boss (3, 6, 9,
+     12, ...): spawn 2x lebih cepat, banner "⚡ SURGE WAVE ⚡", bonus
+     clear wave +50%.
+  5. Power-up baru MAGNET (12 dtk): shard tertarik dari radius 260.
+  6. HUD: bar progres wave (sisa musuh: queue + hidup) di bawah WAVE;
+     pip NOVA; indikator SURGE.
+  7. Title + game over: sebut NOVA (E/klik kanan), STALKER/TANK, biome;
+     game over tambah "Novas used".
+- Lock-first: tag `v2` = 07d3cec SEBELUM branch v3; v2 tetap aman, pick
+  hanya pindah ke v3 bila semua validasi lolos DAN v3 terbukti lebih
+  kuat di kriteria judge (screenshot lebih beda + depth terlihat).
+- Kritik rencana: (R1) NOVA bisa men-trivialkan boss — mitigasi: damage
+  6 flat vs HP boss 60+, tidak insta-kill; charge langka (maks 2).
+  (R2) STALKER dash bisa terasa tidak adil — mitigasi: telegraph 0,5 dtk
+  (berkedip + suara), dash sekali lalu cooldown 1,6 dtk, kecepatan dash
+  520 (bisa dihindari). (R3) SURGE + boss tumpang tindih di wave 15 —
+  mitigasi: surge dimatikan di wave boss. (R4) Biome mengubah warna latar
+  = risiko screenshot tidak byte-identik antar run — mitigasi: palet
+  murni fungsi wave (deterministik), tanpa Math.random; verifikasi 2-run
+  dossier sha identik. (R5) Scope: 6 fitur sekaligus — mitigasi: semua
+  di game.js saja (tanpa ubah main.ts / vendor / shots), selftest +5 tes
+  baru, screenshot render ulang 4 file.
+- Tes baru v3: stalker telegraph→dash; tank HP 8 + 4 shard; nova
+  hapus peluru + damage 6 + charge berkurang; surge spawn 2x + bukan
+  wave boss; magnet tarik shard; biome palet berputar per wave.
+
 ## Kritik rencana (langkah 3 metode)
 - Risiko 1: main.ts deterministik — screenshot headless harus byte-identik
   antar 2 run grader. Mitigasi: seed RNG tetap, waktu simulasi tetap

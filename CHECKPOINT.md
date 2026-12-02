@@ -64,6 +64,32 @@
        Rencana v2: boss VOID REAPER tiap wave kelipatan 5 (3 fase, HP bar,
        radial/aimed/summon), hit-stop + muzzle flash, pacing spawn lebih
        cepat, polish title/game-over, shot 3 jadi adegan boss.
+- [x] 14b. v2 SELESAI 2 Des ~12:00 WIB: commit 07d3cec5d6daa7bb5853479d0946196f9506dc8f,
+       push origin/v2 terverifikasi (ls-remote = 07d3cec). TIDAK submit.
+       Isi v2: boss VOID REAPER (radius 46, HP 50+2*wave, 3 fase: radial /
+       aimed 5-spread / summon drone, enrage <1/3 HP, HP bar bawah, banner
+       ⚠, +2000 + 12 shard + power-up pasti saat mati); hit-stop 0,05 dtk
+       elite / 0,12 dtk boss; muzzle flash; spawn lebih cepat (0,50 dtk,
+       min 0,10); weaver fire skala wave; elite jadi mini-boss wave 6/9/12;
+       title tambah peringatan boss; game over tambah Bosses + tip.
+       Validasi v2: selftest 19/19 PASS (15 lama + 4 baru: boss spawn/kill,
+       hit-stop freeze, enrage, scene boss); screenshot 4 file 30–52 KB
+       (1280x480) terverifikasi visual — kapal sempat tak terlihat di shot
+       boss karena blink invulnerable, diperbaiki (invulnerable=0 di scene),
+       render ulang + zoom cek kapal + shield ring terlihat; determinisme
+       2-run dossier sha256 918b29d9… identik; nobody test LOLOS (UID 65534,
+       exit 0, dossier sha sama) — catatan: nobody TIDAK bisa baca file
+       660 di overlay ini (Permission denied), jadi tes jalan dari salinan
+       /tmp yang world-readable; audit keamanan bersih (tanpa network,
+       tanpa secret, tanpa .env); makefun check (kit level 92) pada commit
+       07d3cec: 5 passed, 1 failed (transcripts_present — tugas bundle
+       parent), 16 skipped, 3 at-submission — profil SAMA dengan v1.
+       Kit level 92 vs 91: RULES hanya berubah teks jadwal ronde berikut
+       (02:00Z→08:00Z) + sha harness/scorer — TIDAK ada perubahan aturan
+       yang memengaruhi entri. Rekomendasi: v2 LAYAK gantikan v1 (semua
+       metrik sama/better, fitur boss + juiciness terlihat di screenshot).
+- [ ] 14c. v3 sebelum 21:00 WIB — HANYA kalau v2 selesai tepat waktu
+       (v2 selesai, jadi v3 boleh jalan; tunggu perintah/tap parent).
 
 ## Kit
 - Level situs: 91
